@@ -3,7 +3,7 @@
  */
 (() => {
   'use strict';
-  const pattern = /\b(?:POR|PTA)-\d{3,6}\b/i;
+  const pattern = /\b(?:POR|PTA|LIX|CAT)-\d{3,6}\b/i;
   const productCardSelector = '[data-codigo],[data-product-code],[data-produto-id],[data-product-id],.produto-card,.product-card,.card-produto,[class*="produto-card"],[class*="product-card"]';
   const isBlackFriday = /(?:^|\/)black-friday(?:\/|$)/i.test(location.pathname);
   const productUrl = (value, blackFriday = isBlackFriday) => {

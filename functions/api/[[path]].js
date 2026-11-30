@@ -19,7 +19,11 @@ const DEFAULT_STATE = {
     adicionalFechaduraTetra: '',
     ga4Id: '',
     metaPixelId: '',
-    blackFridayPaginaAtiva: true,
+    blackFridayPaginaAtiva: false,
+    natalPaginaAtiva: false,
+    natalEncerramento: '',
+    natalContadorAtivo: true,
+    natalEncerrarAutomaticamente: false,
     blackFridayEncerramento: '2026-11-21T11:00',
     blackFridayContadorAtivo: true,
     blackFridayEncerrarAutomaticamente: true
@@ -83,24 +87,55 @@ function blackFridayStatus(company={},now=Date.now()){
   const deadline=Date.parse(prazo+'-04:00');
   const automatico=company.blackFridayEncerrarAutomaticamente!==false;
   const manual=company.blackFridayPaginaAtiva!==false;
-  return {ativa:manual&&(!automatico||now<deadline),contadorAtivo:company.blackFridayContadorAtivo!==false,
+  return {ativa:false,contadorAtivo:company.blackFridayContadorAtivo!==false,
     encerramentoAutomatico:automatico,encerramento:new Date(deadline).toISOString(),
-    horarioServidor:new Date(now).toISOString(),motivo:!manual?'manual':automatico&&now>=deadline?'prazo':null};
+    horarioServidor:new Date(now).toISOString(),motivo:'encerrada'};
+}
+function normalizeNatalDeadline(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))return '';
+  const ms=Date.parse(value+'-04:00');
+  return Number.isFinite(ms)&&new Date(ms-4*3600000).toISOString().slice(0,16)===value?value:'';
+}
+function natalStatus(company={},now=Date.now()){
+  const prazo=normalizeNatalDeadline(company.natalEncerramento);
+  const deadline=prazo?Date.parse(prazo+'-04:00'):NaN;
+  const automatico=company.natalEncerrarAutomaticamente===true;
+  const manual=company.natalPaginaAtiva===true;
+  return {ativa:manual&&(!automatico||(Number.isFinite(deadline)&&now<deadline)),contadorAtivo:company.natalContadorAtivo!==false,
+    encerramentoAutomatico:automatico,encerramento:prazo?new Date(deadline).toISOString():null,
+    horarioServidor:new Date(now).toISOString(),motivo:!manual?'manual':automatico&&(!prazo||now>=deadline)?'prazo':null};
+}
+const DEFAULT_CATEGORIES=[{nome:'Portão',rotulo:'Portões',prefixo:'POR'},{nome:'Porta',rotulo:'Portas',prefixo:'PTA'},{nome:'Lixeira',rotulo:'Lixeiras',prefixo:'LIX'}];
+const categoryKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+function normalizeCategories(input){
+  const result=clone(DEFAULT_CATEGORIES);
+  for(const item of Array.isArray(input)?input.slice(0,100):[]){
+    const nome=String(item?.nome||'').trim(),rotulo=String(item?.rotulo||'').trim();
+    if(!nome||!rotulo||nome.length>60||rotulo.length>60||! /^[\p{L}\p{N}][\p{L}\p{N} .&()\/-]*$/u.test(nome)||! /^[\p{L}\p{N}][\p{L}\p{N} .&()\/-]*$/u.test(rotulo))continue;
+    const existing=result.find(c=>categoryKey(c.nome)===categoryKey(nome));
+    if(existing){if(existing.nome===nome)existing.rotulo=rotulo;continue;}
+    result.push({nome,rotulo,prefixo:'CAT'});
+  }
+  return result;
 }
 function normalizeCompany(company={}){
   return {
     ...company,
+    categorias:normalizeCategories(company.categorias),
     adicionalPortaoSocial:optionalMoney(company.adicionalPortaoSocial),
     adicionalFechaduraTetra:optionalMoney(company.adicionalFechaduraTetra),
-    blackFridayPaginaAtiva:company.blackFridayPaginaAtiva!==false,
+    blackFridayPaginaAtiva:false,
+    natalPaginaAtiva:company.natalPaginaAtiva===true,
+    natalEncerramento:normalizeNatalDeadline(company.natalEncerramento),
+    natalContadorAtivo:company.natalContadorAtivo!==false,
+    natalEncerrarAutomaticamente:company.natalEncerrarAutomaticamente===true,
     blackFridayEncerramento:normalizeBFDeadline(company.blackFridayEncerramento),
     blackFridayContadorAtivo:company.blackFridayContadorAtivo!==false,
     blackFridayEncerrarAutomaticamente:company.blackFridayEncerrarAutomaticamente!==false
   };
 }
-function normalizeProduct(product={},index=0){
-  const allowedCategories=['Portão','Porta','Lixeira'];
-  const category=allowedCategories.includes(product.categoria)?product.categoria:'Portão';
+function normalizeProduct(product={},index=0,categories=DEFAULT_CATEGORIES){
+  const category=categories.some(c=>c.nome===product.categoria)?product.categoria:'Portão';
   const promotion=Boolean(product.promocaoAtiva);
   const hasSocialGate=category==='Portão'&&product.temPortaoSocial===true;
   const allowsSocialGate=category==='Portão'&&!hasSocialGate&&product.permiteAdicionarPortaoSocial===true;
@@ -112,6 +147,8 @@ function normalizeProduct(product={},index=0){
     descricaoPublica:String(product.descricaoPublica||product.descricao||'').trim(),
     preco:product.preco==null||product.preco===''?'':Number(product.preco)||0,
     blackFridayAtiva:product.blackFridayAtiva===true,
+    natalAtiva:product.natalAtiva===true,
+    precoNatal:optionalMoney(product.precoNatal),
     precoBlackFriday:optionalMoney(product.precoBlackFriday),
     promocaoAtiva:promotion,
     precoPromocional:product.precoPromocional==null||product.precoPromocional===''?'':Number(product.precoPromocional)||0,
@@ -123,18 +160,18 @@ function normalizeProduct(product={},index=0){
     ordem:Number(product.ordem)||index+1
   };
 }
-function allocateProductCodes(products,previousProducts=[]){
-  const prefixes={'Portão':'POR','Porta':'PTA','Lixeira':'LIX'};
+function allocateProductCodes(products,previousProducts=[],categories=DEFAULT_CATEGORIES){
+  const prefixes=new Map(categories.map(c=>[c.nome,c.prefixo]));
   const previousById=new Map(previousProducts.map(product=>[product.id,product]));
-  const counters={POR:0,PTA:0,LIX:0};
+  const counters={POR:0,PTA:0,LIX:0,CAT:0};
   for(const product of previousProducts){
-    const match=String(product.codigo||'').match(/^(POR|PTA|LIX)-(\d+)$/i);
+    const match=String(product.codigo||'').match(/^(POR|PTA|LIX|CAT)-(\d+)$/i);
     if(match)counters[match[1].toUpperCase()]=Math.max(counters[match[1].toUpperCase()],Number(match[2])||0);
   }
   return products.map(product=>{
     const previous=previousById.get(product.id);
     if(previous?.codigo)return {...product,categoria:previous.categoria||product.categoria,codigo:previous.codigo};
-    const prefix=prefixes[product.categoria]||'POR';
+    const prefix=prefixes.get(product.categoria)||'CAT';
     counters[prefix]+=1;
     return {...product,codigo:`${prefix}-${String(counters[prefix]).padStart(4,'0')}`};
   });
@@ -341,14 +378,15 @@ async function ensureSchema(DB){
 async function getStateRecord(DB){
   const row = await DB.prepare(`SELECT data,updated_at FROM app_state WHERE id=?`).bind(STATE_ID).first();
   const raw = safeParse(row?.data, clone(DEFAULT_STATE));
+  const empresa=normalizeCompany({...DEFAULT_STATE.empresa,...(raw.empresa||{})});
   const state = {
     ...clone(DEFAULT_STATE),
     ...raw,
-    empresa:normalizeCompany({...DEFAULT_STATE.empresa,...(raw.empresa||{})}),
+    empresa,
     clientes:Array.isArray(raw.clientes)?raw.clientes:[],
     vendedores:Array.isArray(raw.vendedores)?raw.vendedores:[],
     produtores:Array.isArray(raw.produtores)?raw.produtores:[],
-    produtos:Array.isArray(raw.produtos)?raw.produtos.map(normalizeProduct):[],
+    produtos:Array.isArray(raw.produtos)?raw.produtos.map((p,i)=>normalizeProduct(p,i,empresa.categorias)):[],
     estoqueMateriais:Array.isArray(raw.estoqueMateriais)?raw.estoqueMateriais:[],
     movimentosEstoque:Array.isArray(raw.movimentosEstoque)?raw.movimentosEstoque:[],
     orcamentos:Array.isArray(raw.orcamentos)?raw.orcamentos:[],
@@ -412,7 +450,16 @@ async function saveState(context, user, incoming, auditMeta={}, expectedVersion=
     merged[key]=key==='empresa'?{...before.empresa,...(incoming.empresa||{})}:incoming[key];
   }
   merged.empresa=normalizeCompany({...DEFAULT_STATE.empresa,...(merged.empresa||{})});
-  merged.produtos=allocateProductCodes((Array.isArray(merged.produtos)?merged.produtos:[]).map(normalizeProduct),before.produtos||[]);
+  const categories=merged.empresa.categorias;
+  if(user.role==='administrador'&&Object.hasOwn(incoming.empresa||{},'categorias')){
+    const submitted=incoming.empresa.categorias;
+    if(!Array.isArray(submitted)||submitted.length>100||submitted.some(c=>typeof c?.nome!=='string'||typeof c?.rotulo!=='string'||!categories.some(n=>n.nome===c.nome.trim()&&n.rotulo===c.rotulo.trim()))||new Set(submitted.map(c=>categoryKey(c.nome))).size!==submitted.length||new Set(categories.map(c=>categoryKey(c.rotulo))).size!==categories.length)throw json({error:'Categorias inválidas ou duplicadas. Limite de 100 categorias.'},400);
+  }
+  // Categorias vinculadas, inclusive a produtos arquivados, não podem ser removidas.
+  if(before.produtos.some(p=>!categories.some(c=>c.nome===p.categoria)))throw json({error:'Não é possível excluir uma categoria vinculada a produtos.'},400);
+  const products=Array.isArray(merged.produtos)?merged.produtos:[];
+  if(products.some(p=>!categories.some(c=>c.nome===p.categoria)))throw json({error:'Categoria não cadastrada.'},400);
+  merged.produtos=allocateProductCodes(products.map((p,i)=>normalizeProduct(p,i,categories)),before.produtos||[],categories);
 
   const col=auditMeta.collection;
   const entityId=auditMeta.entityId;
@@ -442,6 +489,10 @@ async function route(context){
   if(path==='black-friday/status' && method==='GET'){
     const row=await context.env.DB.prepare(`SELECT json_extract(data,'$.empresa') AS empresa FROM app_state WHERE id=?`).bind(STATE_ID).first();
     return json(blackFridayStatus(safeParse(row?.empresa,{})));
+  }
+  if(path==='feirao-de-natal/status' && method==='GET'){
+    const row=await context.env.DB.prepare(`SELECT json_extract(data,'$.empresa') AS empresa FROM app_state WHERE id=?`).bind(STATE_ID).first();
+    return json(natalStatus(safeParse(row?.empresa,{})));
   }
   // Rota rápida e autenticada: dispensa 4 CREATE TABLE e conversão Base64 no Worker.
   // Evita excesso de CPU no plano gratuito, sem tocar no D1 nem nos produtos.
@@ -539,6 +590,27 @@ async function route(context){
     return json({...campaignStatus,produtos,whatsapp});
   }
 
+  if(path==='feirao-de-natal' && method==='GET'){
+    const state=await getState(context.env.DB);
+    const campaignStatus=natalStatus(state.empresa);
+    const {ativa}=campaignStatus;
+    const produtos=(!ativa?[]:(state.produtos||[])).filter(p=>
+      p.natalAtiva===true && !p.arquivado &&
+      p.siteAtivo!==false && p.status!=='indisponivel' && Boolean(p.imagem) &&
+      Number(p.preco)>0 && Number(p.precoNatal)>0 &&
+      Number(p.precoNatal)<Number(p.preco)
+    ).sort((a,b)=>(Number(a.ordem)||999)-(Number(b.ordem)||999))
+     .map(p=>({
+       id:p.id,codigo:p.codigo,categoria:p.categoria,
+       nome:p.nome||`${p.categoria} ${p.codigo}`,
+       descricao:p.descricaoPublica||p.descricao||'',
+       imagem:p.imagem,precoAnterior:Number(p.preco),
+       precoPromocional:Number(p.precoNatal)
+     }));
+    const whatsapp=String(state.empresa?.whatsapp||'556536844696').replace(/\D/g,'');
+    return json({...campaignStatus,produtos,whatsapp});
+  }
+
   if(path==='track' && method==='POST'){
     const body=await req.json().catch(()=>({}));
     const t={id:id('evt'),event_type:String(body.eventType||'event').slice(0,50),product_id:String(body.productId||'').slice(0,80),source:String(body.source||'').slice(0,120),medium:String(body.medium||'').slice(0,120),campaign:String(body.campaign||'').slice(0,180),content:String(body.content||'').slice(0,180),term:String(body.term||'').slice(0,180),fbclid:String(body.fbclid||'').slice(0,250),page:String(body.page||url.pathname).slice(0,500),referrer:String(body.referrer||'').slice(0,500),created_at:nowISO()};
@@ -592,7 +664,7 @@ async function route(context){
     const dateParams=from&&to?[from,to]:[];
     const bio=`source='instagram' AND medium='bio' AND campaign='link_bio'`;
     const bf=`campaign='black_friday_2026'`;
-    const generalPage=`(event_type='page_view' OR (event_type='visit' AND campaign='black_friday_2026'))`;
+    const generalPage=`(event_type='page_view' OR (event_type='visit' AND campaign IN ('black_friday_2026','feirao_natal_2026')))`;
     const count=async(scope,extra='',params=[])=>{
       const stmt=context.env.DB.prepare(`SELECT COUNT(*) total FROM tracking_events WHERE ${scope}${extra}`);
       const row=await (params.length?stmt.bind(...params):stmt).first();
@@ -611,7 +683,12 @@ async function route(context){
       count(`event_type='page_view' AND ${bio}`,today),count(`event_type='page_view' AND ${bio}`,week),count(`event_type='page_view' AND ${bio}`,month),count(`event_type='page_view' AND ${bio}`),count(`event_type='page_view' AND ${bio}`,dateFilter,dateParams),count(`event_type='whatsapp_click' AND ${bio}`,dateFilter,dateParams),
       count(bfVisit,today),count(bfVisit,week),count(bfVisit,month),count(bfVisit),count(bfVisit,dateFilter,dateParams),count(bfWa,dateFilter,dateParams),count(bfWa)
     ]);
+    const natalVisit="event_type='visit' AND campaign='feirao_natal_2026'";
+    const natalWa="event_type='whatsapp_click' AND campaign='feirao_natal_2026'";
+    const [natalToday,natalWeek,natalMonth,natalTotal,natalPeriod,natalWhatsappClicks]=await Promise.all([
+      count(natalVisit,today),count(natalVisit,week),count(natalVisit,month),count(natalVisit),count(natalVisit,dateFilter,dateParams),count(natalWa,dateFilter,dateParams)]);
     return json({
+      natalToday,natalWeek,natalMonth,natalTotal,natalPeriod,natalWhatsappClicks,
       today:siteToday,week:siteWeek,month:siteMonth,total:siteTotal,period:sitePeriod,
       periodFrom:from||null,periodTo:to||null,whatsappClicks:siteWhatsapp,
       bioToday,bioWeek,bioMonth,bioTotal,bioPeriod,bioWhatsappClicks:bioWhatsapp,
@@ -698,4 +775,4 @@ export async function onRequest(context){
   }
 }
 
-export {photoType,photoBase64,uploadPublicPhoto,uploadEncodedPublicPhoto,validateEncodedPublicPhoto,serveLegacyPublicPhoto,blackFridayStatus,normalizeBFDeadline};
+export {photoType,photoBase64,uploadPublicPhoto,uploadEncodedPublicPhoto,validateEncodedPublicPhoto,serveLegacyPublicPhoto,blackFridayStatus,normalizeBFDeadline,natalStatus,normalizeNatalDeadline,normalizeCategories,normalizeProduct,allocateProductCodes};

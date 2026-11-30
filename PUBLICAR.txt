@@ -1,0 +1,9 @@
+UNIVERSAL — PACOTE DE PRODUÇÃO
+
+Substitua os arquivos do projeto no mesmo repositório GitHub conectado ao Cloudflare Pages. Preserve fotos novas enviadas depois do ZIP original e quaisquer alterações posteriores. Para remover os arquivos antigos da Black Friday do repositório, exclua a pasta public/black-friday antiga antes de inserir a pasta equivalente deste pacote. Não apague o banco D1, mantenha o binding DB e as variáveis/segredos atuais. Build vazio, saída public. Não execute schema.sql no banco existente.
+
+Painel: /painel/ — Categorias e Feirão de Natal.
+Natal: /feirao-de-natal/ — configure preços, prazo e publicação no painel.
+Black Friday: encerrada, inclusive links individuais (HTTP 410 via middleware).
+
+O pacote mantém todas as fotos de produtos do ZIP original, código de produção e schema de referência. Testes e documentação antiga não são necessários para publicação. Validação local: 11 testes de categorias, Natal e produto e regressão adaptada ao encerramento passaram. Permanece a divergência anterior no teste de upload de fotos (424 vs 502). Não publicado nem testado no banco real.

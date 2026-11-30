@@ -15,3 +15,9 @@
 
 /fotos-produtos/*
   Cache-Control: public, max-age=60, must-revalidate
+
+/feirao-de-natal/*
+  Cache-Control: no-cache
+
+/api/feirao-de-natal*
+  Cache-Control: no-store
