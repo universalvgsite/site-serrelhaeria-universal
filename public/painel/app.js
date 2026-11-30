@@ -93,7 +93,7 @@ async function enterApp(){
   $('#authScreen').hidden=true;$('#appShell').hidden=false;
   applyUserUI();
   await loadMetrics();
-  switchView(currentView==='usuarios'&&!canManageUsers()?'dashboard':currentView);
+  switchView(['usuarios','categorias'].includes(currentView)&&!canManageUsers()?'dashboard':currentView);
 }
 async function logout(){try{await api('logout',{method:'POST'})}catch{}location.reload()}
 
@@ -105,13 +105,15 @@ function applyUserUI(){
 }
 function switchView(view){
   if(['usuarios','categorias'].includes(view)&&!canManageUsers()){toast('Acesso restrito ao administrador.');return}
+  const target=document.getElementById(`view-${view}`);
+  if(!Object.hasOwn(viewText,view)||!target){toast('Não foi possível abrir esta aba. Atualize a página.');return;}
   currentView=view;
   $$('.view').forEach(element=>element.classList.toggle('active',element.id===`view-${view}`));
   $$('.navBtn').forEach(button=>button.classList.toggle('active',button.dataset.view===view));
   $('#pageTitle').textContent=viewText[view][0];$('#pageSubtitle').textContent=viewText[view][1];
   if(view==='dashboard'){renderDashboard();loadMetrics()}
   if(view==='produtos')renderProducts();
-  if(view==='categorias')renderCategories();
+  if(view==='categorias'){try{renderCategories()}catch(error){console.error('Categorias:',error);target.innerHTML='<div class="sectionCard empty"><strong>Não foi possível carregar as categorias.</strong>Atualize a página e tente novamente. <button class="btn small" id="retryCategories">Tentar novamente</button></div>';$('#retryCategories').onclick=()=>switchView('categorias');}}
   if(view==='blackFriday'){renderBlackFriday();loadMetrics()}
   if(view==='usuarios')loadUsers();
   window.scrollTo(0,0);

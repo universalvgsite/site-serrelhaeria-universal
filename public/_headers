@@ -4,7 +4,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
 /painel/*
-  Cache-Control: no-cache
+  Cache-Control: no-store, max-age=0, must-revalidate
   X-Frame-Options: DENY
 
 /black-friday/*
